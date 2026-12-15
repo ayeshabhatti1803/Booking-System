@@ -1,0 +1,729 @@
+===== D:\Thesis\Projects\Booking System\server\dist\index.js =====
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+require("dotenv/config");
+const express_1 = __importDefault(require("express"));
+const cors_1 = __importDefault(require("cors"));
+const express_session_1 = __importDefault(require("express-session"));
+const public_1 = require("./routes/public");
+const admin_1 = require("./routes/admin");
+const app = (0, express_1.default)();
+const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+const adminOrigin = process.env.ADMIN_ORIGIN || "http://localhost:5174";
+const allowedOrigins = new Set([clientOrigin, adminOrigin]);
+// dev convenience: also allow any other localhost port (e.g. when Vite falls back to a free port)
+const isDevLocalhostOrigin = (origin) => /^http:\/\/localhost:\d+$/.test(origin);
+app.use((0, cors_1.default)({
+    origin(origin, callback) {
+        if (!origin || allowedOrigins.has(origin) || isDevLocalhostOrigin(origin)) {
+            return callback(null, true);
+        }
+        callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
+    credentials: true,
+}));
+app.use(express_1.default.json());
+app.use((0, express_session_1.default)({
+    name: "hotel.sid",
+    secret: process.env.SESSION_SECRET || "dev-secret",
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: false, // set true when served over HTTPS in production
+        maxAge: 1000 * 60 * 60 * 8, // 8 hours
+    },
+}));
+app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+app.use("/api", public_1.publicRouter);
+app.use("/api/admin", admin_1.adminRouter);
+// centralized error handler
+app.use((err, _req, res, _next) => {
+    console.error(err);
+    res.status(500).json({ error: "Internal server error" });
+});
+const port = process.env.PORT ? Number(process.env.PORT) : 4000;
+app.listen(port, () => {
+    console.log(`Server listening on http://localhost:${port}`);
+});
+===== D:\Thesis\Projects\Booking System\server\dist\prisma.js =====
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.prisma = void 0;
+const client_1 = require("@prisma/client");
+exports.prisma = new client_1.PrismaClient();
+===== D:\Thesis\Projects\Booking System\server\dist\seed.js =====
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const prisma_1 = require("./prisma");
+async function main() {
+    const passwordHash = await bcryptjs_1.default.hash("admin123", 10);
+    await prisma_1.prisma.admin.upsert({
+        where: { username: "admin" },
+        create: { username: "admin", passwordHash },
+        update: {},
+    });
+    await prisma_1.prisma.hotelInfo.upsert({
+        where: { id: 1 },
+        create: {
+            id: 1,
+            name: "The Grandview Hotel",
+            description: "A comfortable hotel in the heart of the city, offering modern rooms and warm hospitality.",
+            address: "123 Main Street, Metropolis",
+            phone: "+1 555-123-4567",
+            email: "info@grandviewhotel.example",
+            checkInTime: "14:00",
+            checkOutTime: "11:00",
+            amenities: JSON.stringify([
+                "Free Wi-Fi",
+                "Swimming Pool",
+                "Free Parking",
+                "Restaurant",
+                "Gym",
+                "24/7 Front Desk",
+            ]),
+            policies: JSON.stringify([
+                "Check-in from 2:00 PM, check-out by 11:00 AM",
+                "Free cancellation up to 24 hours before check-in",
+                "No smoking in rooms",
+                "Pets are not allowed",
+            ]),
+            images: JSON.stringify([]),
+        },
+        update: {},
+    });
+    const existing = await prisma_1.prisma.roomType.count();
+    if (existing === 0) {
+        await prisma_1.prisma.roomType.createMany({
+            data: [
+                {
+                    name: "Standard Single Room",
+                    description: "A cozy room perfect for solo travelers.",
+                    basePrice: 59,
+                    maxAdults: 1,
+                    maxChildren: 0,
+                    bedType: "1 Single Bed",
+                    totalRooms: 5,
+                    amenities: JSON.stringify(["Wi-Fi", "TV", "Air Conditioning"]),
+                    images: JSON.stringify([]),
+                },
+                {
+                    name: "Deluxe Double Room",
+                    description: "Spacious room with a queen bed, ideal for couples.",
+                    basePrice: 89,
+                    maxAdults: 2,
+                    maxChildren: 1,
+                    bedType: "1 Queen Bed",
+                    totalRooms: 8,
+                    amenities: JSON.stringify(["Wi-Fi", "TV", "Minibar", "Air Conditioning", "City View"]),
+                    images: JSON.stringify([]),
+                },
+                {
+                    name: "Family Suite",
+                    description: "A large suite with separate living area, great for families.",
+                    basePrice: 149,
+                    maxAdults: 3,
+                    maxChildren: 2,
+                    bedType: "1 King Bed + Sofa Bed",
+                    totalRooms: 4,
+                    amenities: JSON.stringify(["Wi-Fi", "TV", "Minibar", "Air Conditioning", "Balcony"]),
+                    images: JSON.stringify([]),
+                },
+            ],
+        });
+    }
+    console.log("Seed complete. Admin login -> username: admin, password: admin123");
+}
+main()
+    .catch((e) => {
+    console.error(e);
+    process.exit(1);
+})
+    .finally(() => prisma_1.prisma.$disconnect());
+===== D:\Thesis\Projects\Booking System\server\dist\middleware\auth.js =====
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.requireAdmin = requireAdmin;
+function requireAdmin(req, res, next) {
+    if (!req.session.adminId) {
+        return res.status(401).json({ error: "Not authenticated" });
+    }
+    next();
+}
+===== D:\Thesis\Projects\Booking System\server\dist\routes\admin.js =====
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.adminRouter = void 0;
+const express_1 = require("express");
+const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const zod_1 = require("zod");
+const prisma_1 = require("../prisma");
+const auth_1 = require("../middleware/auth");
+const availability_1 = require("../utils/availability");
+const tokens_1 = require("../utils/tokens");
+exports.adminRouter = (0, express_1.Router)();
+// ---- Auth ----
+const loginSchema = zod_1.z.object({
+    username: zod_1.z.string().min(1),
+    password: zod_1.z.string().min(1),
+});
+exports.adminRouter.post("/login", async (req, res) => {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success)
+        return res.status(400).json({ error: "Invalid credentials" });
+    const { username, password } = parsed.data;
+    const admin = await prisma_1.prisma.admin.findUnique({ where: { username } });
+    if (!admin)
+        return res.status(401).json({ error: "Invalid username or password" });
+    const valid = await bcryptjs_1.default.compare(password, admin.passwordHash);
+    if (!valid)
+        return res.status(401).json({ error: "Invalid username or password" });
+    req.session.adminId = admin.id;
+    res.json({ id: admin.id, username: admin.username });
+});
+exports.adminRouter.post("/logout", (req, res) => {
+    req.session.destroy(() => res.json({ success: true }));
+});
+exports.adminRouter.get("/me", auth_1.requireAdmin, async (req, res) => {
+    const admin = await prisma_1.prisma.admin.findUnique({ where: { id: req.session.adminId } });
+    if (!admin)
+        return res.status(401).json({ error: "Not authenticated" });
+    res.json({ id: admin.id, username: admin.username });
+});
+// everything below requires an authenticated admin
+exports.adminRouter.use(auth_1.requireAdmin);
+// ---- Dashboard ----
+exports.adminRouter.get("/dashboard", async (_req, res) => {
+    const now = new Date();
+    const startOfToday = new Date(now.toDateString());
+    const endOfToday = new Date(startOfToday.getTime() + 24 * 60 * 60 * 1000);
+    const [checkInsToday, checkOutsToday, upcomingBookings, totalRoomTypes, activeBookings] = await Promise.all([
+        prisma_1.prisma.booking.count({
+            where: { status: "CONFIRMED", checkIn: { gte: startOfToday, lt: endOfToday } },
+        }),
+        prisma_1.prisma.booking.count({
+            where: { status: "CONFIRMED", checkOut: { gte: startOfToday, lt: endOfToday } },
+        }),
+        prisma_1.prisma.booking.count({
+            where: { status: "CONFIRMED", checkIn: { gte: startOfToday } },
+        }),
+        prisma_1.prisma.roomType.count({ where: { active: true } }),
+        prisma_1.prisma.booking.findMany({ where: { status: "CONFIRMED" } }),
+    ]);
+    const revenue = activeBookings.reduce((sum, b) => sum + b.totalPrice, 0);
+    res.json({
+        checkInsToday,
+        checkOutsToday,
+        upcomingBookings,
+        totalRoomTypes,
+        totalConfirmedRevenue: Math.round(revenue * 100) / 100,
+    });
+});
+// ---- Room type management ----
+exports.adminRouter.get("/room-types", async (_req, res) => {
+    const roomTypes = await prisma_1.prisma.roomType.findMany({ orderBy: { createdAt: "desc" } });
+    res.json(roomTypes.map((r) => ({
+        ...r,
+        amenities: JSON.parse(r.amenities),
+        images: JSON.parse(r.images),
+    })));
+});
+const roomTypeSchema = zod_1.z.object({
+    name: zod_1.z.string().min(1),
+    description: zod_1.z.string().default(""),
+    basePrice: zod_1.z.coerce.number().min(0),
+    maxAdults: zod_1.z.coerce.number().min(1).default(2),
+    maxChildren: zod_1.z.coerce.number().min(0).default(0),
+    bedType: zod_1.z.string().default(""),
+    totalRooms: zod_1.z.coerce.number().min(1).default(1),
+    amenities: zod_1.z.array(zod_1.z.string()).default([]),
+    images: zod_1.z.array(zod_1.z.string()).default([]),
+    active: zod_1.z.boolean().default(true),
+});
+exports.adminRouter.post("/room-types", async (req, res) => {
+    const parsed = roomTypeSchema.safeParse(req.body);
+    if (!parsed.success)
+        return res.status(400).json({ error: "Invalid room type", details: parsed.error.flatten() });
+    const data = parsed.data;
+    const roomType = await prisma_1.prisma.roomType.create({
+        data: {
+            ...data,
+            amenities: JSON.stringify(data.amenities),
+            images: JSON.stringify(data.images),
+        },
+    });
+    res.status(201).json(roomType);
+});
+exports.adminRouter.put("/room-types/:id", async (req, res) => {
+    const parsed = roomTypeSchema.partial().safeParse(req.body);
+    if (!parsed.success)
+        return res.status(400).json({ error: "Invalid room type", details: parsed.error.flatten() });
+    const data = parsed.data;
+    try {
+        const roomType = await prisma_1.prisma.roomType.update({
+            where: { id: req.params.id },
+            data: {
+                ...data,
+                amenities: data.amenities !== undefined ? JSON.stringify(data.amenities) : undefined,
+                images: data.images !== undefined ? JSON.stringify(data.images) : undefined,
+            },
+        });
+        res.json(roomType);
+    }
+    catch {
+        res.status(404).json({ error: "Room type not found" });
+    }
+});
+exports.adminRouter.delete("/room-types/:id", async (req, res) => {
+    try {
+        await prisma_1.prisma.roomType.delete({ where: { id: req.params.id } });
+        res.json({ success: true });
+    }
+    catch {
+        res.status(404).json({ error: "Room type not found" });
+    }
+});
+// ---- Booking management ----
+exports.adminRouter.get("/bookings", async (req, res) => {
+    const { status, search } = req.query;
+    const bookings = await prisma_1.prisma.booking.findMany({
+        where: {
+            status: status ? status : undefined,
+            OR: search
+                ? [
+                    { guestName: { contains: search } },
+                    { guestEmail: { contains: search } },
+                    { bookingCode: { contains: search } },
+                ]
+                : undefined,
+        },
+        include: { roomType: true },
+        orderBy: { createdAt: "desc" },
+    });
+    res.json(bookings);
+});
+exports.adminRouter.get("/bookings/:id", async (req, res) => {
+    const booking = await prisma_1.prisma.booking.findUnique({
+        where: { id: req.params.id },
+        include: { roomType: true },
+    });
+    if (!booking)
+        return res.status(404).json({ error: "Booking not found" });
+    res.json(booking);
+});
+const manualBookingSchema = zod_1.z.object({
+    roomTypeId: zod_1.z.string(),
+    checkIn: zod_1.z.string(),
+    checkOut: zod_1.z.string(),
+    adults: zod_1.z.coerce.number().min(1),
+    children: zod_1.z.coerce.number().min(0).default(0),
+    roomsBooked: zod_1.z.coerce.number().min(1).default(1),
+    guestName: zod_1.z.string().min(1),
+    guestEmail: zod_1.z.string().email(),
+    guestPhone: zod_1.z.string().min(3),
+    specialRequests: zod_1.z.string().optional().default(""),
+});
+exports.adminRouter.post("/bookings", async (req, res) => {
+    const parsed = manualBookingSchema.safeParse(req.body);
+    if (!parsed.success)
+        return res.status(400).json({ error: "Invalid booking data", details: parsed.error.flatten() });
+    const data = parsed.data;
+    const checkInDate = new Date(data.checkIn);
+    const checkOutDate = new Date(data.checkOut);
+    if (checkInDate >= checkOutDate) {
+        return res.status(400).json({ error: "checkOut must be after checkIn" });
+    }
+    const roomType = await prisma_1.prisma.roomType.findUnique({ where: { id: data.roomTypeId } });
+    if (!roomType)
+        return res.status(404).json({ error: "Room type not found" });
+    const nights = Math.round((checkOutDate.getTime() - checkInDate.getTime()) / (1000 * 60 * 60 * 24));
+    const totalPrice = Math.round(roomType.basePrice * nights * data.roomsBooked * 100) / 100;
+    const booking = await prisma_1.prisma.$transaction(async (tx) => {
+        const available = await (0, availability_1.getAvailableCount)(data.roomTypeId, checkInDate, checkOutDate, undefined, tx);
+        if (available < data.roomsBooked)
+            return null;
+        return tx.booking.create({
+            data: {
+                bookingCode: (0, tokens_1.generateBookingCode)(),
+                manageToken: (0, tokens_1.generateManageToken)(),
+                roomTypeId: data.roomTypeId,
+                checkIn: checkInDate,
+                checkOut: checkOutDate,
+                roomsBooked: data.roomsBooked,
+                adults: data.adults,
+                children: data.children,
+                guestName: data.guestName,
+                guestEmail: data.guestEmail,
+                guestPhone: data.guestPhone,
+                specialRequests: data.specialRequests,
+                totalPrice,
+            },
+        });
+    });
+    if (!booking) {
+        return res.status(409).json({ error: "Not enough rooms available for the selected dates" });
+    }
+    res.status(201).json(booking);
+});
+exports.adminRouter.post("/bookings/:id/cancel", async (req, res) => {
+    try {
+        const booking = await prisma_1.prisma.booking.update({
+            where: { id: req.params.id },
+            data: { status: "CANCELLED", cancelledAt: new Date() },
+        });
+        res.json(booking);
+    }
+    catch {
+        res.status(404).json({ error: "Booking not found" });
+    }
+});
+exports.adminRouter.post("/bookings/:id/complete", async (req, res) => {
+    try {
+        const booking = await prisma_1.prisma.booking.update({
+            where: { id: req.params.id },
+            data: { status: "COMPLETED" },
+        });
+        res.json(booking);
+    }
+    catch {
+        res.status(404).json({ error: "Booking not found" });
+    }
+});
+// ---- Hotel info management ----
+const hotelInfoSchema = zod_1.z.object({
+    name: zod_1.z.string().min(1),
+    description: zod_1.z.string().default(""),
+    address: zod_1.z.string().default(""),
+    phone: zod_1.z.string().default(""),
+    email: zod_1.z.string().default(""),
+    checkInTime: zod_1.z.string().default("14:00"),
+    checkOutTime: zod_1.z.string().default("11:00"),
+    amenities: zod_1.z.array(zod_1.z.string()).default([]),
+    policies: zod_1.z.array(zod_1.z.string()).default([]),
+    images: zod_1.z.array(zod_1.z.string()).default([]),
+});
+exports.adminRouter.put("/hotel", async (req, res) => {
+    const parsed = hotelInfoSchema.safeParse(req.body);
+    if (!parsed.success)
+        return res.status(400).json({ error: "Invalid hotel info", details: parsed.error.flatten() });
+    const data = parsed.data;
+    const info = await prisma_1.prisma.hotelInfo.upsert({
+        where: { id: 1 },
+        create: {
+            id: 1,
+            ...data,
+            amenities: JSON.stringify(data.amenities),
+            policies: JSON.stringify(data.policies),
+            images: JSON.stringify(data.images),
+        },
+        update: {
+            ...data,
+            amenities: JSON.stringify(data.amenities),
+            policies: JSON.stringify(data.policies),
+            images: JSON.stringify(data.images),
+        },
+    });
+    res.json(info);
+});
+===== D:\Thesis\Projects\Booking System\server\dist\routes\public.js =====
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.publicRouter = void 0;
+const express_1 = require("express");
+const zod_1 = require("zod");
+const prisma_1 = require("../prisma");
+const availability_1 = require("../utils/availability");
+const tokens_1 = require("../utils/tokens");
+exports.publicRouter = (0, express_1.Router)();
+// ---- Hotel info ----
+exports.publicRouter.get("/hotel", async (_req, res) => {
+    const info = await prisma_1.prisma.hotelInfo.findUnique({ where: { id: 1 } });
+    if (!info)
+        return res.status(404).json({ error: "Hotel info not set up yet" });
+    res.json({
+        ...info,
+        amenities: JSON.parse(info.amenities),
+        policies: JSON.parse(info.policies),
+        images: JSON.parse(info.images),
+    });
+});
+// ---- Room types ----
+exports.publicRouter.get("/room-types", async (_req, res) => {
+    const roomTypes = await prisma_1.prisma.roomType.findMany({ where: { active: true } });
+    res.json(roomTypes.map((r) => ({
+        ...r,
+        amenities: JSON.parse(r.amenities),
+        images: JSON.parse(r.images),
+    })));
+});
+exports.publicRouter.get("/room-types/:id", async (req, res) => {
+    const roomType = await prisma_1.prisma.roomType.findUnique({
+        where: { id: req.params.id },
+    });
+    if (!roomType || !roomType.active)
+        return res.status(404).json({ error: "Room type not found" });
+    res.json({
+        ...roomType,
+        amenities: JSON.parse(roomType.amenities),
+        images: JSON.parse(roomType.images),
+    });
+});
+// ---- Availability search ----
+const availabilityQuerySchema = zod_1.z.object({
+    checkIn: zod_1.z.string(),
+    checkOut: zod_1.z.string(),
+    adults: zod_1.z.coerce.number().min(1).default(1),
+    children: zod_1.z.coerce.number().min(0).default(0),
+});
+exports.publicRouter.get("/availability", async (req, res) => {
+    const parsed = availabilityQuerySchema.safeParse(req.query);
+    if (!parsed.success)
+        return res.status(400).json({ error: "Invalid query", details: parsed.error.flatten() });
+    const { checkIn, checkOut, adults, children } = parsed.data;
+    const checkInDate = new Date(checkIn);
+    const checkOutDate = new Date(checkOut);
+    if (Number.isNaN(checkInDate.getTime()) || Number.isNaN(checkOutDate.getTime())) {
+        return res.status(400).json({ error: "Invalid dates" });
+    }
+    if (checkInDate >= checkOutDate) {
+        return res.status(400).json({ error: "checkOut must be after checkIn" });
+    }
+    if (checkInDate < new Date(new Date().toDateString())) {
+        return res.status(400).json({ error: "checkIn cannot be in the past" });
+    }
+    const roomTypes = await prisma_1.prisma.roomType.findMany({ where: { active: true } });
+    const results = [];
+    for (const rt of roomTypes) {
+        if (rt.maxAdults < adults || rt.maxChildren < children)
+            continue;
+        const available = await (0, availability_1.getAvailableCount)(rt.id, checkInDate, checkOutDate);
+        if (available > 0) {
+            const nights = Math.round((checkOutDate.getTime() - checkInDate.getTime()) / (1000 * 60 * 60 * 24));
+            results.push({
+                ...rt,
+                amenities: JSON.parse(rt.amenities),
+                images: JSON.parse(rt.images),
+                availableRooms: available,
+                nights,
+                totalPrice: Math.round(rt.basePrice * nights * 100) / 100,
+            });
+        }
+    }
+    res.json(results);
+});
+// ---- Create booking ----
+const createBookingSchema = zod_1.z.object({
+    roomTypeId: zod_1.z.string(),
+    checkIn: zod_1.z.string(),
+    checkOut: zod_1.z.string(),
+    adults: zod_1.z.coerce.number().min(1),
+    children: zod_1.z.coerce.number().min(0).default(0),
+    roomsBooked: zod_1.z.coerce.number().min(1).default(1),
+    guestName: zod_1.z.string().min(1),
+    guestEmail: zod_1.z.string().email(),
+    guestPhone: zod_1.z.string().min(3),
+    specialRequests: zod_1.z.string().optional().default(""),
+});
+exports.publicRouter.post("/bookings", async (req, res) => {
+    const parsed = createBookingSchema.safeParse(req.body);
+    if (!parsed.success)
+        return res.status(400).json({ error: "Invalid booking data", details: parsed.error.flatten() });
+    const data = parsed.data;
+    const checkInDate = new Date(data.checkIn);
+    const checkOutDate = new Date(data.checkOut);
+    if (checkInDate >= checkOutDate) {
+        return res.status(400).json({ error: "checkOut must be after checkIn" });
+    }
+    const roomType = await prisma_1.prisma.roomType.findUnique({ where: { id: data.roomTypeId } });
+    if (!roomType || !roomType.active) {
+        return res.status(404).json({ error: "Room type not found" });
+    }
+    if (roomType.maxAdults < data.adults || roomType.maxChildren < data.children) {
+        return res.status(400).json({ error: "Room type does not support that many guests" });
+    }
+    const nights = Math.round((checkOutDate.getTime() - checkInDate.getTime()) / (1000 * 60 * 60 * 24));
+    const totalPrice = Math.round(roomType.basePrice * nights * data.roomsBooked * 100) / 100;
+    const booking = await prisma_1.prisma.$transaction(async (tx) => {
+        const available = await (0, availability_1.getAvailableCount)(data.roomTypeId, checkInDate, checkOutDate, undefined, tx);
+        if (available < data.roomsBooked)
+            return null;
+        return tx.booking.create({
+            data: {
+                bookingCode: (0, tokens_1.generateBookingCode)(),
+                manageToken: (0, tokens_1.generateManageToken)(),
+                roomTypeId: data.roomTypeId,
+                checkIn: checkInDate,
+                checkOut: checkOutDate,
+                roomsBooked: data.roomsBooked,
+                adults: data.adults,
+                children: data.children,
+                guestName: data.guestName,
+                guestEmail: data.guestEmail,
+                guestPhone: data.guestPhone,
+                specialRequests: data.specialRequests,
+                totalPrice,
+            },
+        });
+    });
+    if (!booking) {
+        return res.status(409).json({ error: "Not enough rooms available for the selected dates" });
+    }
+    res.status(201).json({
+        bookingCode: booking.bookingCode,
+        manageToken: booking.manageToken,
+        manageUrl: `/manage-booking/${booking.bookingCode}/${booking.manageToken}`,
+        totalPrice: booking.totalPrice,
+    });
+});
+// ---- View / cancel booking via booking code + secret token ----
+exports.publicRouter.get("/bookings/:code/:token", async (req, res) => {
+    const booking = await prisma_1.prisma.booking.findUnique({
+        where: { bookingCode: req.params.code },
+        include: { roomType: true },
+    });
+    if (!booking || booking.manageToken !== req.params.token) {
+        return res.status(404).json({ error: "Booking not found" });
+    }
+    res.json({
+        ...booking,
+        roomType: {
+            ...booking.roomType,
+            amenities: JSON.parse(booking.roomType.amenities),
+            images: JSON.parse(booking.roomType.images),
+        },
+    });
+});
+exports.publicRouter.post("/bookings/:code/:token/cancel", async (req, res) => {
+    const booking = await prisma_1.prisma.booking.findUnique({
+        where: { bookingCode: req.params.code },
+    });
+    if (!booking || booking.manageToken !== req.params.token) {
+        return res.status(404).json({ error: "Booking not found" });
+    }
+    if (booking.status === "CANCELLED") {
+        return res.status(400).json({ error: "Booking is already cancelled" });
+    }
+    if (booking.checkIn <= new Date()) {
+        return res.status(400).json({ error: "This booking can no longer be cancelled" });
+    }
+    const updated = await prisma_1.prisma.booking.update({
+        where: { id: booking.id },
+        data: { status: "CANCELLED", cancelledAt: new Date() },
+    });
+    res.json({ success: true, booking: updated });
+});
+===== D:\Thesis\Projects\Booking System\server\dist\utils\availability.js =====
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.rangesOverlap = rangesOverlap;
+exports.getAvailableCount = getAvailableCount;
+const prisma_1 = require("../prisma");
+// Two date ranges [aStart, aEnd) and [bStart, bEnd) overlap if aStart < bEnd && bStart < aEnd.
+function rangesOverlap(aStart, aEnd, bStart, bEnd) {
+    return aStart < bEnd && bStart < aEnd;
+}
+/**
+ * Returns the number of rooms of the given room type still available
+ * for the requested date range (excluding cancelled bookings).
+ */
+async function getAvailableCount(roomTypeId, checkIn, checkOut, excludeBookingId, db = prisma_1.prisma) {
+    const roomType = await db.roomType.findUnique({
+        where: { id: roomTypeId },
+    });
+    if (!roomType)
+        return 0;
+    const overlapping = await db.booking.findMany({
+        where: {
+            roomTypeId,
+            status: "CONFIRMED",
+            id: excludeBookingId ? { not: excludeBookingId } : undefined,
+            checkIn: { lt: checkOut },
+            checkOut: { gt: checkIn },
+        },
+    });
+    const roomsTaken = overlapping.reduce((sum, b) => sum + b.roomsBooked, 0);
+    return roomType.totalRooms - roomsTaken;
+}
+===== D:\Thesis\Projects\Booking System\server\dist\utils\tokens.js =====
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.generateBookingCode = generateBookingCode;
+exports.generateManageToken = generateManageToken;
+const nanoid_1 = require("nanoid");
+// human-friendly booking reference, e.g. BK-7F3K9Q
+const codeAlphabet = (0, nanoid_1.customAlphabet)("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 6);
+function generateBookingCode() {
+    return `BK-${codeAlphabet()}`;
+}
+// long, unguessable token used in the guest's "manage booking" link
+const tokenAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const generateToken = (0, nanoid_1.customAlphabet)(tokenAlphabet, 40);
+function generateManageToken() {
+    return generateToken();
+}
+===== package.json =====
+{
+  "name": "server",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:generate": "prisma generate",
+    "seed": "ts-node --transpile-only src/seed.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "express-session": "^1.19.0",
+    "nanoid": "^3.3.18",
+    "zod": "^4.6.1"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/express-session": "^1.19.0",
+    "@types/node": "^22.20.2",
+    "prisma": "^6.19.3",
+    "ts-node": "^10.9.2",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "5.9.3"
+  }
+}
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "lib": ["ES2020"],
+    "outDir": "dist",
+    "rootDir": "src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,66 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Admin {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+model HotelInfo {
+  id           Int    @id @default(1)
+  name         String
+  description  String @default("")
+  address      String @default("")
+  phone        String @default("")
+  email        String @default("")
+  checkInTime  String @default("14:00")
+  checkOutTime String @default("11:00")
+  amenities    String @default("[]")
+  policies     String @default("[]")
+  images       String @default("[]")
+}
+
+model RoomType {
+  id          String    @id @default(cuid())
+  name        String
+  description String    @default("")
+  basePrice   Float
+  maxAdults   Int       @default(2)
+  maxChildren Int       @default(0)
+  bedType     String    @default("")
+  totalRooms  Int       @default(1)
+  amenities   String    @default("[]")
+  images      String    @default("[]")
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  bookings    Booking[]
+}
+
+model Booking {
+  id              String    @id @default(cuid())
+  bookingCode     String    @unique
+  manageToken     String
+  roomTypeId      String
+  roomType        RoomType  @relation(fields: [roomTypeId], references: [id])
+  checkIn         DateTime
+  checkOut        DateTime
+  roomsBooked     Int       @default(1)
+  adults          Int
+  children        Int       @default(0)
+  guestName       String
+  guestEmail      String
+  guestPhone      String
+  specialRequests String    @default("")
+  totalPrice      Float
+  status          String    @default("CONFIRMED")
+  cancelledAt     DateTime?
+  createdAt       DateTime  @default(now())
+}
